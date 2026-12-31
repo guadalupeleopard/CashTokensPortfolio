@@ -637,6 +637,9 @@ public class MainActivity extends Activity {
       final int index=i;
       String k=key(a);
       Double price=prices.get(k);
+      double manualPrice=a.optDouble("manual_price_usd",0);
+      if((price==null||!Double.isFinite(price)||price<0)&&Double.isFinite(manualPrice)&&manualPrice>0)price=manualPrice;
+      double buyPrice=a.optDouble("buy_price_usd",0);
       double qty=a.optDouble("quantity",0);
       String title=a.optString("name","Token");
       String val=price==null?"Price unavailable":formatValue(qty*price);
@@ -694,6 +697,13 @@ public class MainActivity extends Activity {
       valueText.setGravity(Gravity.RIGHT);
       valueText.setPadding(0,0,0,dp(2));
       valueColumn.addView(valueText);
+      if(Double.isFinite(buyPrice)&&buyPrice>0){
+        TextView pnlText=label("P&L: "+(price==null?"Price unavailable":formatValue(qty*(price-buyPrice))+" ("+String.format(Locale.US,"%.2f%%",(price-buyPrice)/buyPrice*100d)+")"),11);
+        pnlText.setGravity(Gravity.RIGHT);
+        pnlText.setPadding(0,0,0,dp(2));
+        if(price!=null)pnlText.setTextColor(price>=buyPrice?Color.rgb(10,175,115):Color.rgb(220,65,65));
+        valueColumn.addView(pnlText);
+      }
       Button editButton=new Button(this);
       editButton.setText("Edit");
       editButton.setAllCaps(false);
@@ -705,6 +715,21 @@ public class MainActivity extends Activity {
       editButton.setOnClickListener(v->editDialog(index));
     }
     total.setText(formatValue(sum));
+    double investedTotal=0,pnlTotal=0;int pnlAssets=0;
+    for(int i=0;i<assets.length();i++){
+      JSONObject a=assets.optJSONObject(i);if(a==null)continue;
+      double buy=a.optDouble("buy_price_usd",0),qty=a.optDouble("quantity",0);
+      if(!Double.isFinite(buy)||buy<=0||!Double.isFinite(qty)||qty<=0)continue;
+      investedTotal+=buy*qty;
+      Double current=prices.get(key(a));double manual=a.optDouble("manual_price_usd",0);
+      if((current==null||!Double.isFinite(current)||current<0)&&Double.isFinite(manual)&&manual>0)current=manual;
+      if(current!=null&&Double.isFinite(current)&&current>=0){pnlTotal+=qty*(current-buy);pnlAssets++;}
+    }
+    if(investedTotal>0){
+      total.append("\nInvested: "+formatValue(investedTotal));
+      if(pnlAssets>0){total.append("\nP&L: "+formatValue(pnlTotal)+" ("+String.format(Locale.US,"%.2f%%",pnlTotal/investedTotal*100d)+")");}
+      else total.append("\nP&L: Waiting for current prices");
+    }
     if(incomplete)total.append("\nSome assets have no available price");
     if(!incomplete&&!assets.toString().equals("[]")&&Double.isFinite(sum)&&sum>=0)recordPortfolioSnapshot(sum);
     renderPerformance();
@@ -791,7 +816,13 @@ public class MainActivity extends Activity {
   void editDialog(int index){new AlertDialog.Builder(this).setTitle("Manage asset").setItems(new String[]{"Edit","Remove"},(d,w)->{if(w==0)assetForm(index,assets.optJSONObject(index).optString("type"));else new AlertDialog.Builder(this).setMessage("Remove this asset?").setNegativeButton("Cancel",null).setPositiveButton("Remove",(dd,ww)->{assets.remove(index);save();render();}).show();}).show();}
   void assetForm(int index,String type){JSONObject old=index>=0?assets.optJSONObject(index):new JSONObject();LinearLayout box=new LinearLayout(this);box.setPadding(dp(18),0,dp(18),0);box.setOrientation(1);
     EditText name=input("Token name",old.optString("name",type.equals("CashToken")?"":type));EditText id=input(type.equals("CashToken")?"Input CashToken ID here":"Asset ID",old.optString("id",type.equals("CashToken")?"":type.toLowerCase(Locale.US)));if(type.equals("CashToken"))id.setHintTextColor(Color.GRAY);
-    EditText qty=input("Quantity",old.optString("quantity",""));qty.setInputType(8194);box.addView(name);if(type.equals("CashToken"))box.addView(id);box.addView(qty);
+    EditText qty=input("Quantity",old.optString("quantity",""));qty.setInputType(8194);
+    EditText buyPrice=input("Average buy price per token (USD, optional)",old.optString("buy_price_usd",""));
+    buyPrice.setInputType(8194);
+    EditText manualPrice=input("Manual current price per token (USD, optional)",old.optString("manual_price_usd",""));
+    manualPrice.setInputType(8194);
+    box.addView(name);if(type.equals("CashToken"))box.addView(id);box.addView(qty);box.addView(buyPrice);box.addView(manualPrice);
+    TextView pnlHint=label("Enter your buy price to track P&L. If no live market price is available, enter a current USD price manually. Leave either price blank if unknown.",12);box.addView(pnlHint);
     final String[] iconModes={"auto","default","custom"};
     final String[] iconLabels={"Automatic (built-in / BCMR icon)","Default app icon","Custom image URL"};
     final String[] selectedIconMode={old.optString("icon_mode","auto")};
@@ -836,6 +867,11 @@ public class MainActivity extends Activity {
       });
     }
     new AlertDialog.Builder(this).setTitle((index>=0?"Edit ":"Add ")+type).setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{try{String q=qty.getText().toString().trim();BigDecimal quantity=new BigDecimal(q);if(quantity.signum()<0)throw new Exception("Quantity cannot be negative");String identifier=type.equals("CashToken")?id.getText().toString().trim().toLowerCase(Locale.US):type.toLowerCase(Locale.US);if(type.equals("CashToken")&&!identifier.matches("[a-f0-9]{64}"))throw new Exception("CashToken category ID must be 64 hexadecimal characters");if(name.getText().toString().trim().isEmpty()||"Looking up token name…".contentEquals(name.getText()))throw new Exception("Enter a token name or wait for the token lookup to finish");JSONObject obj=new JSONObject();obj.put("type",type);obj.put("name",name.getText().toString().trim());obj.put("id",identifier);obj.put("quantity",quantity.toPlainString());
+      String buyText=buyPrice.getText().toString().trim(),manualText=manualPrice.getText().toString().trim();
+      BigDecimal buyValue=buyText.isEmpty()?BigDecimal.ZERO:new BigDecimal(buyText);
+      BigDecimal manualValue=manualText.isEmpty()?BigDecimal.ZERO:new BigDecimal(manualText);
+      if(buyValue.signum()<0||manualValue.signum()<0)throw new Exception("Prices cannot be negative");
+      obj.put("buy_price_usd",buyValue.toPlainString());obj.put("manual_price_usd",manualValue.toPlainString());
       {
         String mode=selectedIconMode[0];String customUrl=iconUrl.getText().toString().trim();
         if("custom".equals(mode)&&!(customUrl.startsWith("https://")||customUrl.startsWith("http://")))throw new Exception("Enter a valid custom icon URL beginning with https:// or http://");
