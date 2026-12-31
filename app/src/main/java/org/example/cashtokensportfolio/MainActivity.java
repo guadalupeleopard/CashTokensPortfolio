@@ -715,7 +715,7 @@ public class MainActivity extends Activity {
       editButton.setOnClickListener(v->editDialog(index));
     }
     total.setText(formatValue(sum));
-    double investedTotal=0,pnlTotal=0;int pnlAssets=0;
+    double investedTotal=0,pnlInvestedTotal=0,pnlTotal=0;int pnlAssets=0;
     for(int i=0;i<assets.length();i++){
       JSONObject a=assets.optJSONObject(i);if(a==null)continue;
       double buy=a.optDouble("buy_price_usd",0),qty=a.optDouble("quantity",0);
@@ -723,11 +723,11 @@ public class MainActivity extends Activity {
       investedTotal+=buy*qty;
       Double current=prices.get(key(a));double manual=a.optDouble("manual_price_usd",0);
       if((current==null||!Double.isFinite(current)||current<0)&&Double.isFinite(manual)&&manual>0)current=manual;
-      if(current!=null&&Double.isFinite(current)&&current>=0){pnlTotal+=qty*(current-buy);pnlAssets++;}
+      if(current!=null&&Double.isFinite(current)&&current>=0){pnlInvestedTotal+=buy*qty;pnlTotal+=qty*(current-buy);pnlAssets++;}
     }
     if(investedTotal>0){
       total.append("\nInvested: "+formatValue(investedTotal));
-      if(pnlAssets>0){total.append("\nP&L: "+formatValue(pnlTotal)+" ("+String.format(Locale.US,"%.2f%%",pnlTotal/investedTotal*100d)+")");}
+      if(pnlAssets>0&&pnlInvestedTotal>0){total.append("\nP&L: "+formatValue(pnlTotal)+" ("+String.format(Locale.US,"%.2f%%",pnlTotal/pnlInvestedTotal*100d)+")");}
       else total.append("\nP&L: Waiting for current prices");
     }
     if(incomplete)total.append("\nSome assets have no available price");
